@@ -12,7 +12,8 @@ import 'package:dio/dio.dart' show Options;
 enum SubtitleFormat implements EnumWithLabel {
   json('JSON'),
   vtt('WEBVTT'),
-  srt('SRT');
+  srt('SRT'),
+  txt('TXT');
 
   @override
   final String label;
@@ -85,5 +86,31 @@ abstract final class SubtitleUtils {
     return Uint8List.fromList(
       Request.responseBytesDecoder(res.data!, res.headers.map),
     );
+  }
+
+  static String _txtTimecode(num seconds) {
+    final h = (seconds ~/ 3600).toString().padLeft(2, '0');
+    seconds %= 3600;
+    final m = (seconds ~/ 60).toString().padLeft(2, '0');
+    seconds %= 60;
+    return '$h:$m:${seconds.toInt().toString().padLeft(2, '0')}';
+  }
+
+  /// 纯文本字幕：一条字幕一行，行首 `[hh:mm:ss]`，行内换行折叠为空格
+  static String json2Txt(List list) {
+    final sb = StringBuffer();
+    final lineBreaks = RegExp(r'\s*(?:\r\n?|\n)\s*');
+    for (final e in list) {
+      if (e is! Map) continue;
+      final from = e['from'];
+      final text = e['content'];
+      if (from is! num || !from.isFinite || from < 0 || text is! String) {
+        continue;
+      }
+      final content = text.trim().replaceAll(lineBreaks, ' ');
+      if (content.isEmpty) continue;
+      sb.writeln('[${_txtTimecode(from)}] $content');
+    }
+    return sb.toString();
   }
 }

@@ -16,6 +16,7 @@ import 'package:PiliPlus/models/common/super_resolution_type.dart';
 import 'package:PiliPlus/models/common/video/base_quality.dart';
 import 'package:PiliPlus/models/common/video/cdn_type.dart';
 import 'package:PiliPlus/models/common/video/video_decode_type.dart';
+import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/models/video/play/url.dart';
 import 'package:PiliPlus/models_new/video/video_play_info/subtitle.dart';
 import 'package:PiliPlus/pages/common/common_intro_controller.dart';
@@ -30,6 +31,7 @@ import 'package:PiliPlus/pages/video/introduction/pgc/controller.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/controller.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/widgets/action_item.dart';
 import 'package:PiliPlus/pages/video/introduction/ugc/widgets/menu_row.dart';
+import 'package:PiliPlus/pages/video/widgets/comment_export.dart';
 import 'package:PiliPlus/pages/video/widgets/header_layout.dart';
 import 'package:PiliPlus/pages/video/widgets/header_mixin.dart';
 import 'package:PiliPlus/pages/video/widgets/time_battery_mixin.dart';
@@ -630,6 +632,16 @@ class HeaderControlState extends State<HeaderControl>
                     leading: const Icon(Icons.download_outlined, size: 20),
                     title: const Text('保存字幕', style: titleStyle),
                   ),
+                if (!isFileSource)
+                  ListTile(
+                    dense: true,
+                    onTap: () {
+                      Get.back();
+                      onExportComments();
+                    },
+                    leading: const Icon(Icons.forum_outlined, size: 20),
+                    title: const Text('导出评论', style: titleStyle),
+                  ),
                 if (plPlayerController.videoPlayerController case final player?)
                   ListTile(
                     dense: true,
@@ -1011,12 +1023,95 @@ class HeaderControlState extends State<HeaderControl>
     );
   }
 
+  Future<Uint8List?> _subtitleBytes(
+    String url,
+    SubtitleFormat format,
+    int index,
+    int partCid,
+  ) async {
+    if (format == .json) return SubtitleUtils.getSubtitle(url);
+
+    bool isCurrentTrack() =>
+        !videoDetailCtr.isClosed &&
+        videoDetailCtr.cid.value == partCid &&
+        index < videoDetailCtr.subtitles.length &&
+        videoDetailCtr.subtitles[index].subtitleUrl == url;
+    if (format == .vtt && isCurrentTrack()) {
+      final cached = videoDetailCtr.vttSubtitles[index];
+      if (cached != null && cached.isData) return utf8.encode(cached.id);
+    }
+    final text = await VideoHttp.getSubtitles(url, format: format);
+    if (text == null) return null;
+    if (format == .vtt && isCurrentTrack()) {
+      videoDetailCtr.vttSubtitles[index] = (isData: true, id: text);
+    }
+    return utf8.encode(text);
+  }
+
+  /// 保存和复制共用同一份字幕内容。
+  Future<void> _onSubtitleMenu(
+    BuildContext parentContext,
+    Subtitle item,
+    SubtitleFormat format,
+    int index,
+    int partCid,
+  ) async {
+    final url = item.subtitleUrl;
+    if (url == null || url.isEmpty) return;
+    final videoDetail = introController.videoDetail.value;
+    final name =
+        '${videoDetail.title}-${videoDetail.owner?.name}(${videoDetail.owner?.mid})-${videoDetailCtr.bvid}-$partCid-${item.lanDoc ?? item.lan}.${format.name}'
+            .replaceAll(
+              Platform.isWindows ? RegExp(r'[<>:/\\|?*"]') : '/',
+              '_',
+            );
+
+    final toClipboard = await showModalBottomSheet<bool>(
+      context: parentContext,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.save_alt, size: 20),
+              title: const Text('保存文件'),
+              onTap: () => Navigator.pop(sheetContext, false),
+            ),
+            ListTile(
+              dense: true,
+              leading: const Icon(Icons.copy_all_outlined, size: 20),
+              title: const Text('复制到剪贴板'),
+              onTap: () => Navigator.pop(sheetContext, true),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (toClipboard == null || !mounted) return;
+    try {
+      final bytes = await _subtitleBytes(url, format, index, partCid);
+      if (!mounted) return;
+      if (bytes == null) {
+        SmartDialog.showToast('未能获取字幕');
+      } else if (toClipboard) {
+        await Utils.copyText(utf8.decode(bytes, allowMalformed: true));
+      } else {
+        await StorageUtils.saveBytes2File(name: name, bytes: bytes);
+      }
+    } catch (e, s) {
+      Utils.reportError(e, s);
+      if (mounted) SmartDialog.showToast('导出字幕失败: $e');
+    }
+  }
+
   void onExportSubtitle() {
     showDialog(
       context: context,
       builder: (context) {
         SubtitleFormat format = .vtt;
-        final subtitles = videoDetailCtr.subtitles;
+        final subtitles = videoDetailCtr.subtitles.toList(growable: false);
+        final partCid = videoDetailCtr.cid.value;
         final secondary = ColorScheme.of(context).secondary;
         return SimpleDialog(
           clipBehavior: .hardEdge,
@@ -1068,57 +1163,45 @@ class HeaderControlState extends State<HeaderControl>
           ),
           children: List.generate(subtitles.length, (i) {
             final item = subtitles[i];
+            // 只要接口给了地址就能取到内容：vtt 缓存为空时 _subtitleContent
+            // 会自己发请求，不依赖播放器预先加载过该轨道
+            final hasUrl = item.subtitleUrl?.isNotEmpty ?? false;
             return DialogOption(
-              onPressed: () async {
-                Get.back();
-                final url = item.subtitleUrl;
-                if (url == null || url.isEmpty) return;
-                try {
-                  final Uint8List bytes;
-                  switch (format) {
-                    case .vtt || .srt:
-                      var subtitle = format == .vtt
-                          ? videoDetailCtr.vttSubtitles[i]?.id
-                          : null;
-                      if (subtitle == null) {
-                        final res = await VideoHttp.getSubtitles(
-                          url,
-                          format: format,
-                        );
-                        if (res == null) return;
-                        subtitle = res;
-                        if (format == .vtt) {
-                          videoDetailCtr.vttSubtitles[i] = (
-                            isData: true,
-                            id: res,
-                          );
-                        }
-                      }
-                      bytes = utf8.encode(subtitle);
-                    case .json:
-                      final res = await SubtitleUtils.getSubtitle(url);
-                      if (res == null) return;
-                      bytes = res;
-                  }
-                  final videoDetail = introController.videoDetail.value;
-                  final name =
-                      '${videoDetail.title}-${videoDetail.owner?.name}(${videoDetail.owner?.mid})-${videoDetailCtr.bvid}-${videoDetailCtr.cid.value}-${item.lanDoc}.${format.name}'
-                          .replaceAll(
-                            Platform.isWindows ? RegExp(r'[<>:/\\|?*"]') : '/',
-                            '_',
-                          );
-                  // Reserved characters may not be used in file names. See: https://docs.microsoft.com/en-us/windows/win32/fileio/naming-a-file#naming-conventions
-                  StorageUtils.saveBytes2File(name: name, bytes: bytes);
-                } catch (e, s) {
-                  Utils.reportError(e, s);
-                  SmartDialog.showToast(e.toString());
-                }
-              },
-              child: Text(item.lanDoc ?? item.lan),
+              onPressed: hasUrl
+                  ? () => _onSubtitleMenu(context, item, format, i, partCid)
+                  : null,
+              child: Text(
+                '${item.lanDoc ?? item.lan}${hasUrl ? '' : '（无字幕地址）'}',
+              ),
             );
           }),
         );
       },
+    );
+  }
+
+  /// 导出当前评论对象的全部评论（含楼中楼）
+  void onExportComments() {
+    final videoType = videoDetailCtr.videoType;
+    // 课程(pugv)的评论挂在 epId 上，UGC/番剧都挂在 aid 上
+    final oid = videoType == VideoType.pugv
+        ? videoDetailCtr.epId
+        : videoDetailCtr.aid;
+    if (oid == null || oid <= 0) {
+      SmartDialog.showToast('无法获取评论对象 id');
+      return;
+    }
+    final videoDetail = introController.videoDetail.value;
+    showCommentExportDialog(
+      context,
+      oid: oid,
+      type: videoType.replyType,
+      fileName:
+          '${videoDetail.title}-${videoDetail.owner?.name}(${videoDetail.owner?.mid})-${videoDetailCtr.bvid}-评论'
+              .replaceAll(
+                Platform.isWindows ? RegExp(r'[<>:/\\|?*"]') : '/',
+                '_',
+              ),
     );
   }
 

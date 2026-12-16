@@ -1154,9 +1154,10 @@ class VideoDetailController extends GetxController
     if (plPlayerController.showViewPoints) {
       viewPointList.clear();
     }
+    final partCid = cid.value;
     final res = await VideoHttp.playInfo(
       bvid: bvid,
-      cid: cid.value,
+      cid: partCid,
       seasonId: seasonId,
       epId: epId,
     );
@@ -1199,17 +1200,24 @@ class VideoDetailController extends GetxController
         } catch (_) {}
       }
 
+      if (isClosed || cid.value != partCid) return;
       if (response.subtitle?.subtitles case final sub? when (sub.isNotEmpty)) {
         _setSubtitle(sub);
-      } else if (!Accounts.main.isLogin) {
-        final res = await DmGrpc.dmView(aid, cid.value);
-        if (res case Success(:final response)) {
-          if (DmGrpc.dmViewToSubtitle(response) case final sub?
-              when (sub.isNotEmpty)) {
-            _setSubtitle(sub);
+      } else {
+        // REST 成功但没返回字幕时，用当前会话尝试既有的 gRPC 路径。
+        // 字幕获取失败不应打断播放器。
+        try {
+          final res = await DmGrpc.dmView(aid, partCid);
+          if (!isClosed && cid.value == partCid) {
+            if (res case Success(:final response)) {
+              if (DmGrpc.dmViewToSubtitle(response) case final sub?
+                  when (sub.isNotEmpty)) {
+                _setSubtitle(sub);
+              }
+            }
           }
-        } else {
-          res.toast();
+        } catch (e) {
+          if (kDebugMode) debugPrint('subtitle fallback: $e');
         }
       }
     }

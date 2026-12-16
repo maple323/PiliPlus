@@ -150,8 +150,9 @@ abstract final class PiliScheme {
               return true;
             }
             return false;
-          case 'video':
+          case 'video' || 'story':
             // bilibili://video/12345678?page=0&h5awaken=random
+            // bilibili://story/{aid}?cid=xxxx&player_height=xxxx
             // bilibili://video/12345678?dm_progress=123000&cid=12345678&dmid=12345678
             // bilibili://video/{aid}/?comment_root_id=***&comment_secondary_id=***
             final queryParameters = uri.queryParameters;

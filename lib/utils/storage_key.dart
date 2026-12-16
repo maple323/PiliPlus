@@ -267,6 +267,9 @@ abstract final class LocalCacheKey {
       danmakuFilterRules = 'danmakuFilterRules',
       mixinKey = 'mixinKey',
       timeStamp = 'timeStamp';
+
+  /// 评论导出断点：完整 key 为 `commentExport_<type>_<oid>`
+  static const String commentExportPrefix = 'commentExport_';
 }
 
 abstract final class VideoBoxKey {
