@@ -10,10 +10,10 @@ import 'package:collection/collection.dart' show IterableExtension;
 import 'package:dio/dio.dart' show Options;
 
 enum SubtitleFormat implements EnumWithLabel {
-  json('JSON'),
+  txt('TXT'),
   vtt('WEBVTT'),
   srt('SRT'),
-  txt('TXT');
+  json('JSON');
 
   @override
   final String label;

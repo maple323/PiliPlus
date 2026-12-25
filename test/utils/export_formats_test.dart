@@ -3,6 +3,13 @@ import 'package:PiliPlus/utils/subtitle_utils.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('subtitle export format menu lists TXT first', () {
+    expect(
+      SubtitleFormat.values.map((format) => format.label),
+      ['TXT', 'WEBVTT', 'SRT', 'JSON'],
+    );
+  });
+
   test('TXT 字幕保留时分秒并折叠多行文本', () {
     final result = SubtitleUtils.json2Txt([
       {'from': 0.999, 'content': ' 首行\r\n 次行 '},
