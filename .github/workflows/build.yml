@@ -84,14 +84,23 @@ jobs:
 
             - name: Write key
               if: github.event_name == 'workflow_dispatch'
+              shell: bash
+              env:
+                  SIGN_KEYSTORE_BASE64: ${{ secrets.SIGN_KEYSTORE_BASE64 }}
+                  KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+                  KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+                  KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
               run: |
-                  if [ ! -z "${{ secrets.SIGN_KEYSTORE_BASE64 }}" ]; then
-                    echo "${{ secrets.SIGN_KEYSTORE_BASE64 }}" | base64 --decode > android/app/key.jks
-                    echo storeFile='key.jks' >> android/key.properties
-                    echo storePassword='${{ secrets.KEYSTORE_PASSWORD }}' >> android/key.properties
-                    echo keyAlias='${{ secrets.KEY_ALIAS }}' >> android/key.properties
-                    echo keyPassword='${{ secrets.KEY_PASSWORD }}' >> android/key.properties
-                  fi
+                  set -euo pipefail
+                  : "${SIGN_KEYSTORE_BASE64:?Missing Android release keystore}"
+                  : "${KEYSTORE_PASSWORD:?Missing Android keystore password}"
+                  : "${KEY_ALIAS:?Missing Android signing alias}"
+                  : "${KEY_PASSWORD:?Missing Android signing key password}"
+                  umask 077
+                  printf '%s' "$SIGN_KEYSTORE_BASE64" | base64 --decode > android/app/key.jks
+                  printf 'storeFile=key.jks\nstorePassword=%s\nkeyAlias=%s\nkeyPassword=%s\n' \
+                    "$KEYSTORE_PASSWORD" "$KEY_ALIAS" "$KEY_PASSWORD" > android/key.properties
+                  keytool -list -keystore android/app/key.jks -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" >/dev/null
 
             - name: Set and Extract version
               if: ${{ github.event_name == 'workflow_dispatch' }}
@@ -114,6 +123,28 @@ jobs:
                     mv "$file" "PiliPlus_android_${{ env.version }}_${abi}.apk"
                   done
               shell: bash
+
+            - name: Verify Android release signature
+              if: github.event_name == 'workflow_dispatch'
+              shell: bash
+              env:
+                  EXPECTED_CERT_SHA256: 27444bd8367e4cd1879dcbc8be1a1c636dabe229de9968cc0dfd28cfdfb00c83
+              run: |
+                  set -euo pipefail
+                  apksigner=$(find "$ANDROID_HOME/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+                  test -n "$apksigner"
+                  shopt -s nullglob
+                  apks=(PiliPlus_android_*.apk)
+                  test "${#apks[@]}" -eq 3
+                  for apk in "${apks[@]}"; do
+                    certs=$("$apksigner" verify --print-certs "$apk")
+                    actual=$(printf '%s\n' "$certs" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p')
+                    if [[ "$actual" != "$EXPECTED_CERT_SHA256" ]]; then
+                      echo "::error::Unexpected signing certificate for $apk"
+                      exit 1
+                    fi
+                    echo "Release signing certificate verified: $apk"
+                  done
 
             - name: Release
               if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' }}
