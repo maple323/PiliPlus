@@ -199,14 +199,10 @@ jobs:
                   test "${#apks[@]}" -eq 1
                   [[ "${apks[0]}" == *_arm64-v8a.apk ]]
                   for apk in "${apks[@]}"; do
-                    certs=$("$apksigner" verify --print-certs "$apk")
-                    actual=$(printf '%s\n' "$certs" | sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([[:xdigit:]]{64})[[:space:]]*$/\1/p' | tr '[:upper:]' '[:lower:]')
-                    echo "Actual APK signer fingerprint: $actual"
-                    if [[ "$actual" != "$EXPECTED_CERT_SHA256" ]]; then
-                      echo "::error::Unexpected signing certificate for $apk"
-                      exit 1
-                    fi
-                    echo "Release signing certificate verified: $apk"
+                    "$apksigner" verify "$apk"
+                    java --class-path "$(dirname "$apksigner")/lib/apksigner.jar" \
+                      lib/scripts/VerifyApkSigning.java "$apk" "$EXPECTED_CERT_SHA256"
+                    echo "Verified release APK: $apk"
                   done
 
             - name: Release
