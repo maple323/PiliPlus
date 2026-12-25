@@ -20,25 +20,25 @@ on:
             build_ios:
                 description: "Build iOS"
                 required: false
-                default: true
+                default: false
                 type: boolean
 
             build_mac:
                 description: "Build Mac"
                 required: false
-                default: true
+                default: false
                 type: boolean
 
             build_win_x64:
                 description: "Build Win-x64"
                 required: false
-                default: true
+                default: false
                 type: boolean
 
             build_linux_x64:
                 description: "Build Linux-x64"
                 required: false
-                default: true
+                default: false
                 type: boolean
 
             tag:
@@ -65,10 +65,28 @@ jobs:
               with:
                   distribution: "zulu"
                   java-version: "21"
-                  cache: "gradle"
-                  cache-dependency-path: |
-                      android/*.gradle*
-                      android/**/gradle-wrapper.properties
+
+
+            - name: Restore Gradle build cache
+              uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+              with:
+                  cache-provider: basic
+                  cache-overwrite-existing: true
+
+            - name: Record Gradle cache task reuse
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  mkdir -p "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+                  cat > "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/piliplus-cache-metrics.gradle" <<'GRADLE'
+                  gradle.taskGraph.afterTask { task, state ->
+                      if (state.skipMessage == 'FROM-CACHE') {
+                          def metrics = new File(System.getenv('RUNNER_TEMP'), 'piliplus-gradle-from-cache.txt')
+                          metrics.append(task.path + System.lineSeparator())
+                      }
+                  }
+                  GRADLE
+                  : > "$RUNNER_TEMP/piliplus-gradle-from-cache.txt"
 
             - name: 安装Flutter
               uses: subosito/flutter-action@v2
@@ -114,12 +132,26 @@ jobs:
 
             - name: Flutter Build Release Apk
               if: ${{ github.event_name == 'workflow_dispatch' }}
-              run: flutter build apk --release --split-per-abi --dart-define-from-file=pili_release.json --no-pub
+              run: flutter build apk --release --split-per-abi --target-platform=android-arm64 --dart-define-from-file=pili_release.json --no-pub
 
             - name: Flutter Build Dev Apk
               if: ${{ github.event_name == 'pull_request' }}
               run: |
                   flutter build apk --release --split-per-abi --android-project-arg dev=1 --no-pub
+
+            - name: Report Gradle cache reuse
+              if: always()
+              shell: bash
+              run: |
+                  set -euo pipefail
+                  metrics="$RUNNER_TEMP/piliplus-gradle-from-cache.txt"
+                  if [ -f "$metrics" ]; then
+                    printf 'Gradle FROM-CACHE task executions: %s\n' "$(wc -l < "$metrics")"
+                    sort -u "$metrics"
+                  else
+                    echo "Gradle metrics unavailable"
+                  fi
+                  rm -f "${GRADLE_USER_HOME:-$HOME/.gradle}/init.d/piliplus-cache-metrics.gradle"
 
             - name: Rename
               run: |
@@ -142,7 +174,8 @@ jobs:
                   test -x "$apksigner"
                   shopt -s nullglob
                   apks=(PiliPlus_android_*.apk)
-                  test "${#apks[@]}" -eq 3
+                  test "${#apks[@]}" -eq 1
+                  [[ "${apks[0]}" == *_arm64-v8a.apk ]]
                   for apk in "${apks[@]}"; do
                     # Explicit final release identity, independent of Gradle signing defaults.
                     "$apksigner" sign --ks android/app/key.jks --ks-key-alias "$KEY_ALIAS" \
@@ -163,7 +196,8 @@ jobs:
                   test -n "$apksigner"
                   shopt -s nullglob
                   apks=(PiliPlus_android_*.apk)
-                  test "${#apks[@]}" -eq 3
+                  test "${#apks[@]}" -eq 1
+                  [[ "${apks[0]}" == *_arm64-v8a.apk ]]
                   for apk in "${apks[@]}"; do
                     certs=$("$apksigner" verify --print-certs "$apk")
                     actual=$(printf '%s\n' "$certs" | sed -nE 's/^Signer #[0-9]+ certificate SHA-256 digest: ([[:xdigit:]]{64})[[:space:]]*$/\1/p' | tr '[:upper:]' '[:lower:]')
@@ -191,6 +225,7 @@ jobs:
                   path: PiliPlus_android_*_arm64-v8a.apk
 
             - name: 上传
+              if: github.event_name == 'pull_request'
               uses: actions/upload-artifact@v7
               with:
                   archive: false
@@ -198,6 +233,7 @@ jobs:
                   path: PiliPlus_android_*_armeabi-v7a.apk
 
             - name: 上传
+              if: github.event_name == 'pull_request'
               uses: actions/upload-artifact@v7
               with:
                   archive: false
