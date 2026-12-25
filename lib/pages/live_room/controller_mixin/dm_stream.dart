@@ -10,6 +10,15 @@ mixin _LiveDMStreamMixin
   LiveMessageStream? _msgStream;
   LiveMessageStream? get msgStream => _msgStream;
 
+  @visibleForTesting
+  Future<LoadingState<LiveDmInfoData>> Function({required Object roomId})
+      dmTokenFetcher = LiveHttp.liveRoomGetDanmakuToken;
+
+  @visibleForTesting
+  void Function(String message) dmToast = SmartDialog.showToast;
+
+  int _dmTokenRefetchBudget = 1;
+
   late final RxString title = ''.obs;
   late final RxnString onlineCount = RxnString();
   late final RxnString watchedShow = RxnString();
@@ -27,6 +36,7 @@ mixin _LiveDMStreamMixin
   });
 
   void startLiveMsgStream() {
+    _dmTokenRefetchBudget = 1;
     if (messages.isEmpty) {
       prefetchDM();
       if (showSuperChat) getSuperChatMsg();
@@ -38,26 +48,71 @@ mixin _LiveDMStreamMixin
       initDm(dmInfo!);
       return;
     }
-    LiveHttp.liveRoomGetDanmakuToken(roomId: roomId).then((res) {
-      if (res case Success(:final response)) {
-        initDm(dmInfo = response);
-      }
-    });
+    _fetchDmToken();
+  }
+
+  Future<void> _fetchDmToken() async {
+    final res = await dmTokenFetcher(roomId: roomId);
+    if (isClosed || _msgStream != null) return;
+    if (res case Success(:final response)) {
+      initDm(dmInfo = response);
+    } else if (res case Error(:final errMsg)) {
+      dmToast(
+        errMsg != null && errMsg.isNotEmpty
+            ? '获取弹幕凭证失败: $errMsg'
+            : '获取弹幕凭证失败',
+      );
+    }
   }
 
   Future<void> initDm(LiveDmInfoData info) async {
     if (info.hostList.isEmpty) return;
-    _msgStream =
-        LiveMessageStream(
-            streamToken: info.token,
-            roomId: roomId,
-            uid: Accounts.heartbeat.mid,
-            servers: info.hostList
-                .map((host) => 'wss://${host.host}:${host.wssPort}/sub')
-                .toList(),
-          )
-          ..addEventListener(_danmakuListener)
-          ..init();
+    final stream = LiveMessageStream(
+      streamToken: info.token,
+      roomId: roomId,
+      uid: Accounts.heartbeat.mid,
+      servers: info.hostList
+          .map((host) => 'wss://${host.host}:${host.wssPort}/sub')
+          .toList(),
+    )..addEventListener(_danmakuListener);
+    stream.onAuthFailed = (_) => _onDmAuthFailed(stream);
+    stream.onReconnectExhausted = () {
+      if (identical(_msgStream, stream)) {
+        _msgStream = null;
+      }
+    };
+    _msgStream = stream;
+    stream.init();
+  }
+
+  void _onDmAuthFailed(LiveMessageStream stream) {
+    if (!identical(_msgStream, stream)) return;
+    dmInfo = null;
+    _msgStream = null;
+    _refetchDmToken();
+  }
+
+  Future<void> _refetchDmToken() async {
+    if (isClosed || _msgStream != null) return;
+    if (_dmTokenRefetchBudget <= 0) {
+      dmToast('弹幕凭证重新获取失败，请重新进入直播间');
+      return;
+    }
+    _dmTokenRefetchBudget--;
+    dmToast('正在重新获取弹幕凭证');
+    final LoadingState<LiveDmInfoData> res;
+    try {
+      res = await dmTokenFetcher(roomId: roomId);
+    } catch (_) {
+      if (!isClosed) dmToast('弹幕凭证重新获取失败，请重新进入直播间');
+      return;
+    }
+    if (isClosed || _msgStream != null) return;
+    if (res case Success(:final response)) {
+      initDm(dmInfo = response);
+    } else {
+      dmToast('弹幕凭证重新获取失败，请重新进入直播间');
+    }
   }
 
   void addDm(dynamic msg, [DanmakuContentItem<DanmakuExtra>? item]) {

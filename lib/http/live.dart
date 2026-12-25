@@ -33,6 +33,7 @@ import 'package:PiliPlus/utils/app_sign.dart';
 import 'package:PiliPlus/utils/live_trace_utils.dart';
 import 'package:PiliPlus/utils/wbi_sign.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 
 abstract final class LiveHttp {
   static Account get recommend => Accounts.get(AccountType.recommend);
@@ -814,23 +815,31 @@ abstract final class LiveHttp {
     }
   }
 
+  @visibleForTesting
+  static Map<String, Object> liveTraceEParams({
+    required LiveTraceReq traceReq,
+    required String csrf,
+    int? ts,
+  }) => {
+    'id': traceReq.id,
+    'device': traceReq.device,
+    'ruid': traceReq.ruid,
+    'ts': ts ?? DateTime.now().millisecondsSinceEpoch,
+    'is_patch': 0,
+    'ua': BrowserUa.pc,
+    'web_location': '444.8',
+    'csrf': csrf,
+  };
+
   static Future<LoadingState<LiveTraceResp>> liveTraceE({
     required LiveTraceReq traceReq,
     required Account heartbeat,
   }) async {
     final res = await Request().post(
       Api.liveTraceE,
-      queryParameters: await WbiSign.makSign({
-        'id': traceReq.id,
-        'device': traceReq.device,
-        'ruid': traceReq.ruid,
-        'ts': DateTime.now().millisecondsSinceEpoch,
-        'is_patch': 0,
-        'heart_beat': const [],
-        'ua': BrowserUa.pc,
-        'web_location': '444.8',
-        'csrf': heartbeat.csrf,
-      }),
+      queryParameters: await WbiSign.makSign(
+        liveTraceEParams(traceReq: traceReq, csrf: heartbeat.csrf),
+      ),
     );
     if (res.data['code'] == 0) {
       try {

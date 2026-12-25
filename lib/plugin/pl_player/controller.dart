@@ -690,9 +690,16 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   // 获取实例 传参
   static PlPlayerController getInstance({bool isLive = false}) {
     // 如果实例尚未创建，则创建一个新实例
-    return (_instance ??= PlPlayerController._())
-      ..isLive = isLive
-      .._playerCount += 1;
+    final instance = _instance ??= PlPlayerController._();
+    if (isLive) {
+      instance.isLive = true;
+    }
+    return instance.._playerCount += 1;
+  }
+
+  /// 直播间退出：共享实例回到点播语义。
+  void resetToVodSource() {
+    isLive = false;
   }
 
   bool _processing = false;
